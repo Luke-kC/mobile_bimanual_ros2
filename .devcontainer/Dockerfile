@@ -208,6 +208,15 @@ RUN curl -fsSL https://sh.rustup.rs -o /tmp/rustup-init.sh \
 # ROS shell setup
 # ---------------------------------------------------------------------------
 
+# Only the Linux NVIDIA profile needs CUDA/ZED. Install late so existing
+# development-tool layers remain reusable by all profiles.
+ARG INSTALL_ZED_SDK=false
+COPY .devcontainer/install-zed-sdk.sh /tmp/install-zed-sdk.sh
+RUN if [ "${INSTALL_ZED_SDK}" = "true" ]; then \
+        bash /tmp/install-zed-sdk.sh "${USERNAME}"; \
+    fi \
+    && rm /tmp/install-zed-sdk.sh
+
 ENV ROS_WS=/workspace
 ENV PATH="/home/${USERNAME}/.cargo/bin:/home/${USERNAME}/.local/bin:${PATH}"
 

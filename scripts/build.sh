@@ -30,6 +30,11 @@ set -u
 
 cd "$ROOT"
 
+if [[ -d /usr/local/zed && ! -r /usr/local/zed/zed-config.cmake ]]; then
+    echo 'ZED SDK exists but is unreadable. Add the development user to the zed group and open a new shell.' >&2
+    exit 1
+fi
+
 if ((CLEAN_FIRST)); then
     mkdir -p "$ROOT/build" "$ROOT/install" "$ROOT/log"
     shopt -s dotglob nullglob
@@ -53,14 +58,29 @@ PROJECT_PATHS=(
     src/ugv_sdk
 )
 
+ZED_PACKAGES=()
+if [[ -f /usr/local/zed/zed-config.cmake ]]; then
+    if [[ ! -d src/zed-ros2-wrapper/zed_components ]]; then
+        echo 'ZED SDK found but wrapper sources are missing. Run ./scripts/import_upstream.sh first.' >&2
+        exit 1
+    fi
+    PROJECT_PATHS+=(src/zed-ros2-wrapper/zed_components src/zed-ros2-wrapper/zed_wrapper)
+    ZED_PACKAGES=(zed_components zed_wrapper)
+    export PATH="/usr/local/cuda-12.8/bin:$PATH"
+fi
+
 SKIP_ROSDEP_KEYS=(
     ament_python
     openarm_can
-    zed_description
     ros_gz
     joint_state_publisher
     joint_state_publisher_gui
 )
+
+# The SDK backend is optional on non-NVIDIA images; UVC needs neither package.
+if ((${#ZED_PACKAGES[@]} == 0)); then
+    SKIP_ROSDEP_KEYS+=(zed_wrapper zed_description)
+fi
 
 rosdep install \
     --from-paths "${PROJECT_PATHS[@]}" \
@@ -86,7 +106,8 @@ colcon build \
     mobile_bimanual_hardware \
     ugv_sdk \
     tracer_msgs \
-    tracer_base
+    tracer_base \
+    "${ZED_PACKAGES[@]}"
 
 shopt -s nullglob
 compile_databases=("$ROOT"/build/*/compile_commands.json)

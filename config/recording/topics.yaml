@@ -125,4 +125,22 @@ topics:
   /leader/tf_static:
     type: tf2_msgs/msg/TFMessage
     required: false
-# Cameras and SEW Mimic are intentionally not named until their live interfaces are confirmed.
+  # Record the existing camera streams unchanged, when advertised.
+  /cameras/head/image_raw/compressed:
+    type: sensor_msgs/msg/CompressedImage
+    required: false
+  /cameras/head/camera_info:
+    type: sensor_msgs/msg/CameraInfo
+    required: false
+  /realsense/color/image_raw/compressed:
+    type: sensor_msgs/msg/CompressedImage
+    required: false
+  /realsense/color/camera_info:
+    type: sensor_msgs/msg/CameraInfo
+    required: false
+  /oak/rgb/image_raw/compressed:
+    type: sensor_msgs/msg/CompressedImage
+    required: false
+  /oak/rgb/camera_info:
+    type: sensor_msgs/msg/CameraInfo
+    required: false

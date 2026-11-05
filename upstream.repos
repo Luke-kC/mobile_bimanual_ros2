@@ -1,4 +1,8 @@
 repositories:
+  zed-ros2-wrapper:
+    type: git
+    url: https://github.com/stereolabs/zed-ros2-wrapper.git
+    version: master
   openarm_ros2:
     type: git
     url: https://github.com/enactic/openarm_ros2.git
@@ -19,4 +23,3 @@ repositories:
     type: git
     url: https://github.com/agilexrobotics/ugv_sdk.git
     version: main
-

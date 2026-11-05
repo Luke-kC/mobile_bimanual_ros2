@@ -11,7 +11,11 @@
     <exec_depend>launch_ros</exec_depend>
     <exec_depend>realsense2_camera</exec_depend>
     <exec_depend>depthai_ros_driver</exec_depend>
+    <exec_depend>rclcpp_components</exec_depend>
+    <exec_depend>image_proc</exec_depend>
     <exec_depend>usb_cam</exec_depend>
+    <!-- Optional SDK backend; build.sh skips this on images without the SDK. -->
+    <exec_depend>zed_wrapper</exec_depend>
     <exec_depend>openarm_bringup</exec_depend>
     <exec_depend>foxglove_bridge</exec_depend>
     <exec_depend>mobile_bimanual_description</exec_depend>
@@ -32,6 +36,7 @@
   <test_depend>ament_flake8</test_depend>
   <test_depend>ament_pep257</test_depend>
   <test_depend>python3-pytest</test_depend>
+  <test_depend>python3-yaml</test_depend>
   <test_depend>tf2_msgs</test_depend>
 
   <export><build_type>ament_python</build_type></export>

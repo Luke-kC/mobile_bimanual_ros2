@@ -163,8 +163,11 @@ def main() -> int:
     write_yaml_atomic(directory / "metadata.yaml", metadata)
     process = subprocess.Popen(cmd, start_new_session=True)
     try:
-        input("Recording. Press ENTER to stop...\n")
-    except (EOFError, KeyboardInterrupt):
+        input("Recording. Press ENTER or Ctrl+C to stop...\n")
+    except KeyboardInterrupt:
+        print("\nStopping recording...")
+        forced_abort = False
+    except EOFError:
         print("\nRecording interrupted. Marking aborted.")
         forced_abort = True
     else:
@@ -187,6 +190,16 @@ def main() -> int:
         recorder_exit_code=return_code,
         recording_status="finished",
     )
+    write_yaml_atomic(directory / "metadata.yaml", metadata)
+    answer = read_choice("Save this episode? [Y/n]: ", ("", "y", "n"))
+    if answer == "n":
+        confirm = read_choice(
+            "Permanently delete this episode? Type DELETE: ", ("delete", "")
+        )
+        if confirm == "delete":
+            shutil.rmtree(directory)
+            print("Episode deleted by operator.")
+            return 0
     result = (
         "aborted"
         if forced_abort
@@ -213,18 +226,6 @@ def main() -> int:
         report = json.loads(report_path.read_text())
         metadata["recording_valid"] = bool(report.get("passed", False))
         write_yaml_atomic(directory / "metadata.yaml", metadata)
-    if result != "success":
-        answer = read_choice(
-            "Keep failed/aborted episode? [Y/n]: ", ("", "y", "n")
-        )
-        if answer == "n":
-            confirm = read_choice(
-                "Permanently delete this episode? Type DELETE: ", ("delete", "")
-            )
-            if confirm == "delete":
-                shutil.rmtree(directory)
-                print("Episode deleted by operator.")
-                return 0
     print(f"\nSaved: {directory}")
     return validation.returncode
 

@@ -161,6 +161,88 @@ Use `./scripts/dev shell` on the host to open additional container terminals. La
 
 Use `./scripts/tmux-ros.sh` in the container to split terminal into a 2x2 grid.
 
+## Supervised robot and cameras in one launch
+
+Inside the NVIDIA container, after host CAN setup and with hardware ready:
+
+```bash
+ros2 launch mobile_bimanual_bringup supervised_robot_cameras.launch.py use_fake_hardware:=false
+```
+
+This includes the existing supervised robot (command gate and observability)
+and all three RGB cameras, with the ZED SDK backend by default. Foxglove starts
+only once. Stop separate camera/robot/Foxglove launches before using this one.
+Recording is still started separately with `./scripts/record_mcap.sh`.
+
+The combined launch preserves `use_fake_hardware:=true` as the default for
+OpenArm; it does **not** simulate the Tracer, pedestal, or cameras. Use
+`zed_backend:=uvc` to select UVC, `enable_oak:=false` (and the equivalent other
+camera flags) to omit a camera, or `tracer_can_interface:=...` to change CAN.
+Existing standalone launch files are unchanged.
+
+## RGB camera bringup
+
+Inside the container, the existing UVC backend remains the default:
+
+```bash
+ros2 launch mobile_bimanual_bringup cameras.launch.py zed_backend:=uvc
+```
+
+The Linux NVIDIA profile also supports the ZED SDK backend:
+
+```bash
+ros2 launch mobile_bimanual_bringup cameras.launch.py zed_backend:=sdk
+```
+
+After pulling these changes, rebuild the NVIDIA container once on the host:
+
+```bash
+DEVCONTAINER_NVIDIA=1 ./scripts/dev rebuild
+```
+
+The image installs CUDA 12.8 development/runtime libraries (no NVIDIA driver)
+and ZED SDK 5.5.1 for Ubuntu 24.04 amd64. Building this profile accepts the
+[Stereolabs SDK license](https://www.stereolabs.com/SoftwareandServicesLicenseAgreement)
+using the installer's unattended mode. GUI tools and Python bindings are skipped;
+the SDK's Python installer otherwise upgrades NumPy incompatibly with Noble's
+SciPy. The exact SDK installer is SHA-256 checked. Other container profiles
+remain UVC-only and do not install CUDA/ZED. The ROS wrapper is imported from
+`upstream.repos.lock` and built only when the SDK is present.
+
+Both backends deliver the left-eye image at `/cameras/head/image_raw`, at
+1280×720 and 30 FPS. SDK mode uses unrectified BGR8 rather than UVC's RGB8;
+consumers must respect `sensor_msgs/Image.encoding`. SDK mode also provides
+`/cameras/head/camera_info` and the rectified image at
+`/zed_sdk/zed_node/rgb/color/rect/image`. Images are retrieved on subscriber demand.
+Depth, point clouds, tracking, sensor topics, detection, and TF publishing are
+disabled. SDK image headers use `zed_sdk_left_camera_frame_optical`;
+`head_left_frame_id` is UVC-only. Supply the appropriate camera-to-robot TF
+separately if needed; a topic remap does not change the header frame.
+
+Stop the previous camera launch before switching backends; neither the host nor
+another container may be capturing the same ZED. Use `enable_zed:=false` to omit
+the ZED entirely. `zed_device` applies only to UVC; `zed_serial_number` applies
+only to SDK (default `0` selects the first camera).
+
+To test only the ZED, without starting the other cameras:
+
+```bash
+ros2 launch mobile_bimanual_bringup cameras.launch.py \
+  zed_backend:=sdk enable_realsense:=false enable_oak:=false
+```
+
+The SDK config is `src/mobile_bimanual_bringup/config/cameras/zed_sdk.yaml`.
+For separate left/right views, enable `video.publish_left_right` there; `rgb`
+is still the left eye. No calibration persistence volume is configured, so a
+new container may need internet access to download camera calibration again.
+The NVIDIA profile already supplies GPU CDI and USB/device passthrough.
+
+OAK bringup loads the camera and RGB rectifier components directly, without
+the upstream standalone camera robot-state publisher. It does not publish an
+OAK model onto `/robot_description` or add the unmounted OAK TF tree. Camera
+image/CameraInfo topics and optical frame IDs are unchanged; provide a measured
+camera mounting transform in the robot description if 3D camera overlays are needed.
+
 ## Development without hardware
 
 You can start the container and use fake OpenArm hardware without connecting CAN devices:
