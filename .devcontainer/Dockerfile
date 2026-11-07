@@ -19,6 +19,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     git \
     git-lfs \
+    openssh-client \
     nix-bin \
     software-properties-common \
     build-essential \
@@ -73,6 +74,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     tmux \
     unzip \
     python3-serial \
+    libcli11-dev \
     && rm -rf /var/lib/apt/lists/*
 
 RUN python3 -m pip install \
@@ -213,7 +215,11 @@ RUN curl -fsSL https://sh.rustup.rs -o /tmp/rustup-init.sh \
 ARG INSTALL_ZED_SDK=false
 COPY .devcontainer/install-zed-sdk.sh /tmp/install-zed-sdk.sh
 RUN if [ "${INSTALL_ZED_SDK}" = "true" ]; then \
-        bash /tmp/install-zed-sdk.sh "${USERNAME}"; \
+        if [ "$(dpkg --print-architecture)" = "amd64" ]; then \
+            bash /tmp/install-zed-sdk.sh "${USERNAME}"; \
+        else \
+            echo "Skipping x86-only ZED SDK installer on ARM64; install a Jetson-compatible SDK separately if needed."; \
+        fi; \
     fi \
     && rm /tmp/install-zed-sdk.sh
 

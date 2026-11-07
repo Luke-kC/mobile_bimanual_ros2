@@ -1,6 +1,8 @@
 from launch import LaunchDescription
-from launch.substitutions import PathJoinSubstitution
+from launch.actions import DeclareLaunchArgument
+from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 from launch_ros.substitutions import FindPackageShare
 
 
@@ -25,11 +27,24 @@ def generate_launch_description() -> LaunchDescription:
         executable="command_bridge",
         name="command_bridge",
         output="screen",
-        parameters=[control_config],
+        parameters=[
+            control_config,
+            {
+                "target_timeout_sec": ParameterValue(
+                    LaunchConfiguration("target_timeout_sec"),
+                    value_type=float,
+                ),
+            },
+        ],
     )
 
     return LaunchDescription(
         [
+            DeclareLaunchArgument(
+                "target_timeout_sec",
+                default_value="0.0",
+                description="Target watchdog; 0 preserves one-shot commands",
+            ),
             supervisor_node,
             command_bridge_node,
         ]

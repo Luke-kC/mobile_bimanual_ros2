@@ -86,6 +86,14 @@ topics:
   /mobile_bimanual/operating_mode:
     type: std_msgs/msg/String
     required: false  # required when using supervised_robot.launch.py; not normal robot.launch.py
+  /mobile_bimanual/sew/joint_intent:
+    type: trajectory_msgs/msg/JointTrajectory
+    required: false
+    role: raw_sew_solver_intent
+  /mobile_bimanual/leader/joint_targets:
+    type: trajectory_msgs/msg/JointTrajectory
+    required: false
+    role: bounded_ros_request
   /leader/left_forward_position_controller/commands:
     type: std_msgs/msg/Float64MultiArray
     required: false
@@ -116,6 +124,14 @@ topics:
     type: trajectory_msgs/msg/JointTrajectory
     required: false
     role: requested_command
+  /hardware/leader/left_gripper_controller/joint_trajectory:
+    type: trajectory_msgs/msg/JointTrajectory
+    required: false
+    role: authorized_command
+  /hardware/leader/right_gripper_controller/joint_trajectory:
+    type: trajectory_msgs/msg/JointTrajectory
+    required: false
+    role: authorized_command
   /tracer/raw_tf:
     type: tf2_msgs/msg/TFMessage
     required: false

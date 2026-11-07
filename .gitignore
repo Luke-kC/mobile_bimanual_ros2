@@ -21,3 +21,7 @@ src/.venv
 *.gv
 *.pdf
 data/
+rosbag*
+
+# Private licensed SEW wheels and license files, don't commit to GitHub
+.sew_private/

@@ -57,5 +57,11 @@ export PATH="$HOME/.local/bin:$PATH"
 uv tool install ruff || uv tool upgrade ruff
 uv tool install ty || uv tool upgrade ty
 
+echo "=== Installing SEW/XRT into the container ==="
+# Uses the HTTPS URL and exact commit in upstream.repos.lock. If no
+# private geo_kin bundle is present, it installs source/dependencies and prints
+# the command to run after adding the appropriate licensed bundle.
+bash "$ROOT/scripts/setup_sew.sh"
+
 echo
 echo "Dev container setup complete."

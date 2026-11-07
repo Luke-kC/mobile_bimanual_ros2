@@ -6,11 +6,12 @@ import time
 import rclpy
 from geometry_msgs.msg import Twist
 from rclpy.callback_groups import MutuallyExclusiveCallbackGroup
-from rclpy.executors import MultiThreadedExecutor
+from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from sensor_msgs.msg import JointState
 from std_msgs.msg import Float64, Float64MultiArray, String
+from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 from std_srvs.srv import Trigger
 
 from mobile_bimanual_control.core.operating_modes import (
@@ -63,6 +64,13 @@ class CommandGateNode(Node):
             "/hardware/leader/right_forward_position_controller/commands",
             10,
         )
+        self._gripper_pubs = {
+            side: self.create_publisher(
+                JointTrajectory,
+                f"/hardware/leader/{side}_gripper_controller/joint_trajectory",
+                10,
+            ) for side in ("left", "right")
+        }
         self._stop_client = self.create_client(Trigger, "/pedestal/stop")
         self._service_group = MutuallyExclusiveCallbackGroup()
         self._mode_srv = self.create_service(
@@ -88,6 +96,14 @@ class CommandGateNode(Node):
                 self._on_right,
                 10,
             ),
+            *[
+                self.create_subscription(
+                    JointTrajectory,
+                    f"/leader/{side}_gripper_controller/joint_trajectory",
+                    lambda msg, side=side: self._on_gripper(side, msg),
+                    10,
+                ) for side in ("left", "right")
+            ],
             self.create_subscription(
                 JointState,
                 "/leader/joint_states",
@@ -142,6 +158,23 @@ class CommandGateNode(Node):
         ):
             self._right_pub.publish(msg)
 
+    def _on_gripper(self, side: str, msg: JointTrajectory) -> None:
+        # Grippers must obey exactly the same operating-mode authorization as
+        # arms. Accept one finite position in the prismatic [0, .044] m range.
+        if not self._allowed(Subsystem.OPENARM):
+            return
+        joint = f"openarm_{side}_finger_joint1"
+        if (msg.joint_names != [joint] or len(msg.points) != 1
+                or len(msg.points[0].positions) != 1):
+            return
+        position = msg.points[0].positions[0]
+        t = msg.points[0].time_from_start
+        duration_s = t.sec + t.nanosec * 1e-9
+        if (not math.isfinite(position) or not 0.0 <= position <= 0.044
+                or not 0.0 < duration_s <= 0.25):
+            return
+        self._gripper_pubs[side].publish(msg)
+
     def _on_joints(self, msg: JointState) -> None:
         if len(msg.name) != len(msg.position):
             return
@@ -175,7 +208,20 @@ class CommandGateNode(Node):
                 data=[self._joint_positions[j] for j in RIGHT_JOINTS]
             )
         )
-        return True, "OpenArm hold targets published (not motion-confirmed)"
+        # A hold on mode exit must cover grippers as well as arm joints.
+        for side in ("left", "right"):
+            joint = f"openarm_{side}_finger_joint1"
+            position = self._joint_positions.get(joint)
+            if position is None or not 0.0 <= position <= 0.044:
+                continue
+            msg = JointTrajectory()
+            msg.joint_names = [joint]
+            point = JointTrajectoryPoint()
+            point.positions = [position]
+            point.time_from_start.nanosec = 100_000_000
+            msg.points = [point]
+            self._gripper_pubs[side].publish(msg)
+        return True, "OpenArm arm/gripper holds published (not motion-confirmed)"
 
     async def _stop_previous(self, previous: OperatingMode) -> tuple[bool, str]:
         if previous is OperatingMode.BASE_MOTION:
@@ -241,7 +287,7 @@ class CommandGateNode(Node):
 def main(args=None) -> None:
     rclpy.init(args=args)
     node = CommandGateNode()
-    executor = MultiThreadedExecutor(num_threads=2)
+    executor = SingleThreadedExecutor()
     executor.add_node(node)
     try:
         executor.spin()

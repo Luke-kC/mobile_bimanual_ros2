@@ -152,6 +152,19 @@ class BimanualController:
             tracking_fault_recovered=tracking_recovered,
         )
 
+    def hold_measured(self) -> None:
+        """Cancel any outstanding motion request and hold measured positions.
+
+        Used when upstream targets expire. Does not re-enable a tracking fault.
+        """
+        if not self._initialized or not self._has_complete_arm_state():
+            return
+        assert self._state is not None
+        self._command_positions = {
+            joint: self._state.positions[joint] for joint in ARM_JOINTS
+        }
+        self._target_positions = dict(self._command_positions)
+
     def _has_complete_arm_state(self) -> bool:
         if self._state is None:
             return False

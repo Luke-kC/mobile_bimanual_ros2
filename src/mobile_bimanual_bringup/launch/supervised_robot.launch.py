@@ -16,6 +16,8 @@ COMMAND_TOPICS = (
     "/pedestal/position_target",
     "/leader/left_forward_position_controller/commands",
     "/leader/right_forward_position_controller/commands",
+    "/leader/left_gripper_controller/joint_trajectory",
+    "/leader/right_gripper_controller/joint_trajectory",
 )
 
 
@@ -62,6 +64,17 @@ def generate_launch_description():
                 output="screen",
             ),
             hardware_group,
+            # Supervisor and rate-limiting command bridge run OUTSIDE hardware
+            # remaps, so their command topics must pass through the gate.
+            IncludeLaunchDescription(
+                PythonLaunchDescriptionSource(
+                    PathJoinSubstitution([
+                        FindPackageShare("mobile_bimanual_bringup"),
+                        "launch", "control.launch.py",
+                    ]),
+                ),
+                launch_arguments={"target_timeout_sec": "0.35"}.items(),
+            ),
             # Client publishers must retain public topic names, not inherit
             # the hardware remaps and bypass the command gate.
             IncludeLaunchDescription(

@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import rclpy
 from rclpy.node import Node
-from rclpy.qos import qos_profile_sensor_data
+from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from sensor_msgs.msg import JointState
-from std_msgs.msg import Float64MultiArray
+from std_msgs.msg import Float64MultiArray, String
 from trajectory_msgs.msg import JointTrajectory
 
 from mobile_bimanual_control.core.controller import (
@@ -27,6 +27,10 @@ class CommandBridgeNode(Node):
         super().__init__("command_bridge_node")
 
         self._external_command_allowed = False
+        self._last_target_time: float | None = None
+        # Preserve standalone bridge use when no operating-mode gate exists.
+        # Once a gate is discovered, all non-manipulation modes stay closed.
+        self._operating_mode: str | None = None
 
         self._controller: BimanualController = BimanualController(
             self._load_config()
@@ -39,6 +43,15 @@ class CommandBridgeNode(Node):
             "mobile_bimanual/supervisor/robot_status",
             self._supervisor_callback,
             10,
+        )
+
+        self._mode_sub = self.create_subscription(
+            String,
+            "/mobile_bimanual/operating_mode",
+            self._mode_callback,
+            QoSProfile(
+                depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL
+            ),
         )
 
         self._joint_state_sub = self.create_subscription(
@@ -89,6 +102,12 @@ class CommandBridgeNode(Node):
             "max_target_step_rad",
             0.25,
         )
+        self.declare_parameter("target_timeout_sec", 0.0)
+        self._target_timeout_sec = float(
+            self.get_parameter("target_timeout_sec").value
+        )
+        if not 0.0 <= self._target_timeout_sec <= 5.0:
+            raise ValueError("target_timeout_sec must be within [0, 5]")
         self.declare_parameter(
             "max_tracking_error_rad",
             0.25,
@@ -110,6 +129,14 @@ class CommandBridgeNode(Node):
 
     def _supervisor_callback(self, msg: RobotStatus) -> None:
         self._external_command_allowed = msg.external_commands_allowed
+
+    def _mode_callback(self, msg: String) -> None:
+        if msg.data != self._operating_mode:
+            # The gate holds measured positions on mode exit. Never replay a
+            # pre-exit command/target when it opens for a new motion session.
+            self._controller.hold_measured()
+            self._last_target_time = None
+            self._operating_mode = msg.data
 
     def _joint_state_callback(
         self,
@@ -144,6 +171,11 @@ class CommandBridgeNode(Node):
 
         initialized_now = self._controller.update_state(snapshot)
 
+        if self._operating_mode not in (None, "manipulation"):
+            # Follow any sag or manual repositioning while the hardware gate
+            # is closed. These public commands are feedback, not hardware holds.
+            self._controller.hold_measured()
+
         if initialized_now:
             self._report_initial_state()
 
@@ -151,6 +183,10 @@ class CommandBridgeNode(Node):
         self,
         msg: JointTrajectory,
     ) -> None:
+        if self._operating_mode not in (None, "manipulation"):
+            self._reject_target("manipulation mode is not active")
+            return
+
         if len(msg.points) != 1:
             self._reject_target("expected exactly one trajectory point")
             return
@@ -189,6 +225,8 @@ class CommandBridgeNode(Node):
             self._reject_target(result.reason or "unknown reason")
             return
 
+        self._last_target_time = self._now_sec()
+
         # targets = ", ".join(
         #     f"{joint}={position:+.4f}"
         #     for joint, position in target.positions.items()
@@ -197,6 +235,22 @@ class CommandBridgeNode(Node):
         # self.get_logger().info(f"Accepted target: {targets}")
 
     def _command_timer_callback(self) -> None:
+        now = self._now_sec()
+        if self._operating_mode not in (None, "manipulation"):
+            self._controller.hold_measured()
+            self._last_target_time = None
+        if (
+            self._target_timeout_sec > 0.0
+            and self._last_target_time is not None
+            and now - self._last_target_time > self._target_timeout_sec
+        ):
+            # Fail closed if the SEW process or adapter disappears. Otherwise,
+            # the bridge would continue indefinitely toward its last target.
+            self._controller.hold_measured()
+            self._last_target_time = None
+            self.get_logger().warning(
+                "Joint target watchdog: holding measured pose"
+            )
 
         if not self._external_command_allowed:
             return

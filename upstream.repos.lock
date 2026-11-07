@@ -23,3 +23,7 @@ repositories:
     type: git
     url: https://github.com/agilexrobotics/ugv_sdk.git
     version: f2704eacdc90357078cd93ec60aae08bb4baab35
+  openarm_teleop:
+    type: git
+    url: https://github.com/Robin0265/openarm_teleop.git
+    version: 3ec10b9635f296ceb1d06eb4a902406cfd566d40
