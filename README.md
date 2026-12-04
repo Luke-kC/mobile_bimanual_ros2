@@ -10,275 +10,214 @@ ROS 2 Jazzy workspace for a mobile bimanual manipulation platform built from an 
 
 ## First-time setup on a new Linux computer
 
-### 1. Clone the repository
+Run these steps once on the Linux host before starting the robot.
 
-```bash
-# On the host
-git clone git@github.com:Luke-kC/mobile_bimanual_ros2.git
-cd mobile_bimanual_ros2
-```
+1. **Check the host tools.** Install Git, Docker Engine, and the Dev Container CLI. Run these as your user without `sudo`:
 
-Install Docker Engine and the Dev Container CLI if they are not already available. Ensure your user can use Docker. This repository's `scripts/dev` helper requires both `docker` and `devcontainer` on the host.
+   ```bash
+   docker ps
+   devcontainer --version
+   ```
 
-### 2. Install camera udev rules and persistent CAN interface names (host; once per computer)
+2. **Clone the repository.** The SSH URL requires a GitHub SSH key with access to the repository.
 
-Run on host:
+   ```bash
+   git clone git@github.com:Luke-kC/mobile_bimanual_ros2.git
+   cd mobile_bimanual_ros2
+   ```
 
-```bash
-# On the host, from the repository root
-./scripts/install_camera_rules.sh
-```
+3. **Install camera rules if needed.** For OAK and RealSense, run this from the repository root:
 
-After installing the camera rules, unplug and reconnect the cameras.
+   ```bash
+   ./scripts/install_camera_rules.sh
+   ```
 
-Connect the CAN adapters, then install the checked-in udev rules and `systemd.link` files, `sudo reboot` immediately reboots the computer, make sure you save any work:
+   Then unplug and reconnect those cameras.
+4. **Install CAN naming rules.** Connect both CAN adapters, then run:
 
-```bash
-# On the host, from the repository root
-./scripts/install_can_rules.sh
-sudo reboot
-```
+   ```bash
+   ./scripts/install_can_rules.sh
+   ```
 
-After reboot, verify that the interfaces match their **physical** hardware channels:
+   Once it reports success, save your work and reboot:
 
-```bash
-ip -brief link show type can
-```
+   ```bash
+   sudo reboot
+   ```
 
-| Interface | Assigned hardware | Bus configuration |
-| --- | --- | --- |
-| `can_arm_r` | PEAK adapter channel 0 → right OpenArm | Classic CAN 2.0, 1 Mbps |
-| `can_arm_l` | PEAK adapter channel 1 → left OpenArm | Classic CAN 2.0, 1 Mbps |
-| `can_tracer` | candleLight adapter → Tracer | Classic CAN 2.0, 500 kbps |
+5. **Verify the CAN names and wiring.** After reboot, run:
 
-Plug in can devices one at a time to check.
+   ```bash
+   ip -brief link show type can
+   ```
 
-Rules are in [`config/can/`](config/can/). They were written for the current PEAK and candleLight adapters; **recheck adapter IDs and channel-to-arm wiring on a replacement computer or after changing adapters**. The two PEAK channels are identified by channel ID, while the candleLight rule matches its USB serial.
+   Check the names against the physical connections:
 
-The rules provide stable names, but they **do not activate the CAN interfaces**.
+   - **Right OpenArm:** `can_arm_r` on PEAK channel 0.
+   - **Left OpenArm:** `can_arm_l` on PEAK channel 1.
+   - **Tracer base:** `can_tracer` on the candleLight adapter.
 
-### 3. Bring up CAN (host; each time after boot)
+   If the names don’t match, check one adapter at a time and compare its identifiers with the [CAN naming rules](config/can/). The PEAK rules match channel IDs; the candleLight rule matches the adapter’s USB serial.
 
-```bash
-# On the host; before starting ROS hardware drivers
-./scripts/can_up.sh
-ip -details link show can_arm_r
-ip -details link show can_arm_l
-ip -details link show can_tracer
-```
-
-`can_up.sh` configures the OpenArm buses with CAN FD disabled, MTU 16, and 1 Mbps. It configures the Tracer interface for 500 kbps. All three should be `UP` with MTU 16. Do **not** run the script while hardware controllers are active: it takes the interfaces down during reconfiguration.
-
-See [`docs/CAN20_OPENARM_ROS2.md`](docs/CAN20_OPENARM_ROS2.md) for the OpenArm CAN 2.0 workaround.
-
-### 4. Create the development container
-
-Connect the pedestal ESP32 **before** creating the container if you intend to run the pedestal. The development helper maps the recognized USB serial device into the container as `/dev/pedestal`.
-
-```bash
-# On the host
-./scripts/dev up
-./scripts/dev shell
-```
-
-On initial creation, `.devcontainer/post-create.sh` imports the pinned upstream repositories, applies the OpenArm launch/CAN workarounds, installs dependencies, and builds the supported workspace packages. It takes forever, so just let it run.
-
-If the automatic build did not complete, run **inside the container**, usually not needed:
-
-```bash
-./scripts/build.sh
-source /opt/ros/jazzy/setup.zsh
-source /workspace/install/setup.zsh
-```
-
-If you attach the pedestal ESP32 after the container was created, recreate it **on the host** to apply device passthrough:
-
-```bash
-./scripts/dev rebuild
-./scripts/dev shell
-ls -l /dev/pedestal
-```
-
-The helper currently expects `/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0` on the host. If a different ESP32/USB-serial adapter is used, update that mapping in `scripts/dev` first. `DEVCONTAINER_PEDESTAL=1 ./scripts/dev rebuild` requires the device to be present and fails if it is missing.
-
-### 5. Bring up the OpenArms and pedestal (container)
-
-Power the equipment, ensure the Tracer cannot move, and confirm the CAN interfaces are up on the host. From **inside** `./scripts/dev shell`:
-
-```bash
-source /opt/ros/jazzy/setup.zsh
-source /workspace/install/setup.zsh
-
-ros2 launch mobile_bimanual_bringup pedestal_openarm.launch.py \
-  use_fake_hardware:=false
-```
-
-This launch starts the OpenArm control stack, pedestal serial node, the combined pedestal/OpenArm robot description and joint-state relays, RViz, and a Foxglove bridge. It does **not** start the Tracer driver or publish a whole-robot Tracer-to-pedestal transform.
-
-Check the running system from another container shell:
-
-```bash
-ros2 control list_controllers -c /leader/controller_manager
-ros2 topic echo /pedestal/joint_states --once
-ros2 topic echo /pedestal/position_valid --once
-ros2 topic echo /joint_states --once
-```
-
-The pedestal stop service is:
-
-```bash
-ros2 service call /pedestal/stop std_srvs/srv/Trigger '{}'
-```
+6. **Prepare optional features.** For SEW mimic, prepare the licensed solver bundle using the [SEW setup guide](docs/SEW_CONTAINER_SETUP.md#one-time-preparation-on-the-host). For ZED SDK mode, check the [NVIDIA container requirements](docs/CAMERAS.md#set-up-the-zed-sdk-container).
+7. **Follow [Normal startup](#normal-startup-after-initial-setup).** The first `./scripts/dev up` installs dependencies and builds the workspace. If setup fails at the workspace build step, fix the reported build error, then run `./scripts/build.sh` inside the container and reopen the shell.
 
 ## Normal startup (after initial setup)
 
-**On the host:**
+1. **Bring up CAN on the host.** With hardware controllers stopped, run this from the repository root:
+
+   ```bash
+   ./scripts/can_up.sh
+   ```
+
+   Continue when it reports `All CAN interfaces configured successfully.`
+2. **Plug in the pedestal ESP32**, then start and enter the container:
+
+   ```bash
+   ./scripts/dev up
+   ./scripts/dev shell
+   ```
+
+   Inside the container, open a four-pane grid:
+
+   ```bash
+   ./scripts/tmux-ros.sh
+   ```
+
+3. **Check the pedestal in the container.**
+
+   ```bash
+   ls -l /dev/pedestal
+   ```
+
+   If it’s missing, keep the ESP32 plugged in and run this on the host:
+
+   ```bash
+   DEVCONTAINER_PEDESTAL=1 ./scripts/dev rebuild
+   ```
+
+   Reopen the shell and check again before launching.
+4. **Launch the supervised robot** inside the container:
+
+   ```bash
+   ros2 launch mobile_bimanual_bringup supervised_robot.launch.py use_fake_hardware:=false
+   ```
+
+   **With cameras:** Run this instead. The default ZED backend requires the NVIDIA container with the ZED SDK installed; see the [camera guide](docs/CAMERAS.md).
+
+   ```bash
+   ros2 launch mobile_bimanual_bringup supervised_robot_cameras.launch.py use_fake_hardware:=false
+   ```
+
+5. **Check the robot before teleop.** Run these commands in a spare tmux pane:
+
+   ```bash
+   ros2 control list_controllers -c /leader/controller_manager
+   ros2 topic echo /pedestal/position_valid --once
+   ```
+
+   Continue when both forward-position arm controllers and both gripper controllers are `active`, and the pedestal reports `data: true`.
+6. **Connect Foxglove** to `ws://localhost:8765`. The launch starts the bridge. Check that `/mobile_bimanual/operating_mode` reports `no_motion`.
+7. **Choose how to teleoperate.** Use another tmux pane and leave the robot launch running in its pane.
+
+   - **SEW mimic:** Clear the arm workspace and keep the E-stop within reach. SEW selects `manipulation` and moves both arms to the solver’s ready pose (defaults to elbows at 90 degrees).
+
+     ```bash
+     ros2 launch mobile_bimanual_teleop sew_teleop.launch.py
+     ```
+
+     Once XRT connects and detects valid hand tracking, you have 3 seconds to move your hands into the starting pose before teleoperation begins.
+
+   - **Manual teleop:** Select `base_motion` for the Tracer, `height_adjust` for the pedestal, or `manipulation` for an arm teleop client. For example, to enable base teleop:
+
+     ```bash
+     ros2 service call /mobile_bimanual/set_operating_mode \
+       mobile_bimanual_interfaces/srv/SetOperatingMode "{mode: base_motion}"
+     ```
+
+     You can also do this via a service call in Foxglove (much easier).
+
+     Check for `success: true` and the requested `current_mode`, then start your teleop client. Foxglove has a `/cmd_vel` panel that can be used to drive the base around. Request `no_motion` when you’re done.
+
+     For the pedestal, use the [Pedestal Control panel](tools/foxglove/pedestal-control/README.md) in `height_adjust` mode.
+
+### Finish a SEW session
+
+1. **Stop SEW.** Press Ctrl+C in the SEW pane and wait for it to exit. Leave the supervised robot launch running.
+2. **Park the arms.** Remove any objects from the grippers and clear the arm workspace. From a tmux pane in the container, run:
+
+   ```bash
+   ros2 run mobile_bimanual_control park_robot
+   ```
+
+3. **Check the result.** The command moves both arms to joint zero and closes both grippers. Parking caps arm targets at `0.25 rad/s` per joint, and a lower shared limit still applies. Check that the command reports success. It requests `no_motion` on exit, and the motors may still hold torque.
+
+### Record an MCAP file
+
+1. **Start the recorder.** With the robot running, use a spare tmux pane and run this from the repository root. Add any flags you need from the list below.
+
+   ```bash
+   ./scripts/record_mcap.sh
+   ```
+2. **Enter a task description.** Check the topic list before recording. Missing or mismatched required topics stop the recorder; missing optional topics do not. Press Enter to start.
+3. **Stop and save.** Press Enter or Ctrl+C to stop, then answer the save prompt. If you save, select a result and add any notes. The recorder validates the saved bag.
+
+By default, the bag is saved at `data/recordings/<task>/<episode>/recording`. To inspect it, substitute your task and episode names:
 
 ```bash
-cd mobile_bimanual_ros2
-./scripts/can_up.sh
-./scripts/dev up
-./scripts/dev shell
+ros2 bag info 'data/recordings/<task>/<episode>/recording'
 ```
 
-**If the container is not starting/tossing errors, try stopping and restarting:**
+See the [recording and playback guide](docs/DATA_VISUALIZATION_AND_RECORDING.md) for camera topic details and playback.
+
+#### Recording flags
+
+- **`--no-video`**: Skip raw and compressed images. Keep camera calibration messages (`CameraInfo`) and other configured topics.
+- **`--no-tracer`**: Skip Tracer odometry, status, raw frame transforms, and command topics. Use this for arm-and-pedestal sessions without the base.
+- **`--manifest PATH`**: Read topic names, types, and requirements from a different YAML file. Defaults to `config/recording/topics.yaml`.
+- **`--output PATH`**: Set the directory that contains the task and episode folders. Defaults to `data/recordings/`.
+- **`--calibration-id ID`**: Store a calibration ID in the episode metadata. Defaults to `unassigned`.
+- **`-h`, `--help`**: Show the available flags and exit.
+
+You can combine flags. For example, to record without the Tracer or video:
 
 ```bash
-./scripts/dev stop
-./scripts/dev up
+./scripts/record_mcap.sh --no-tracer --no-video
 ```
 
-**Inside the container:**
+## Where to adjust hardware settings
+
+This section covers settings maintained in this repository. Start with [`control.yaml`](src/mobile_bimanual_control/config/control.yaml) to adjust the arm command speed during supervised teleoperation.
+
+- **OpenArm command speed:** In [`control.yaml`](src/mobile_bimanual_control/config/control.yaml), `max_velocity_rad_s` defaults to `0.5` radians per second per joint. It limits how fast the command bridge changes its position commands. `max_target_step_rad` limits accepted target jumps; `max_tracking_error_rad` sets the tracking-fault threshold.
+- **OpenArm controllers and limits:** [`openarm_leader_controllers.yaml`](src/mobile_bimanual_bringup/config/controllers/openarm_leader_controllers.yaml) sets controller types, update rate, and trajectory interpolation. The command bridge and SEW check the local [joint-limit table](src/mobile_bimanual_control/mobile_bimanual_control/core/joints.py).
+- **SEW and gripper motion:** [`sew_bridge_node.py`](src/mobile_bimanual_teleop/mobile_bimanual_teleop/ros/sew_bridge_node.py#L50-L80) defines `max_homing_step_rad`, `max_teleop_step_rad`, and `gripper_max_step_m`. These govern SEW target steps; arm targets still pass through the command bridge. The gripper step setting applies to SEW.
+- **Tracer base:** Use `tracer_can_interface` on the launch to select the base’s CAN interface. [`odometry_filter.yaml`](src/mobile_bimanual_bringup/config/odometry_filter.yaml) tunes the reported odometry (estimated base motion). The supervised gate forwards `/cmd_vel` in `base_motion` without applying a speed cap.
+- **Pedestal:** [`pedestal_openarm.launch.py`](src/mobile_bimanual_bringup/launch/pedestal_openarm.launch.py#L20-L53) sets the serial port, telemetry rate, timeout, and position filter. The ROS node sends an extension target in metres and exposes no speed setting. In the checked-in firmware, travel limits, sensor calibration, and up/down/stop timing are in [`main-test.cpp`](firmware/pedestal_controller/src/main-test.cpp#L14-L76), which [PlatformIO](firmware/pedestal_controller/platformio.ini#L21-L31) builds as `env:test`. Check which firmware is installed before making changes.
+- **Bus, camera, and mounting settings:** [`config/can/`](config/can/) assigns interface names and [`can_up.sh`](scripts/can_up.sh) sets bitrates. Camera settings live in [`config/cameras/`](src/mobile_bimanual_bringup/config/cameras/); see the [camera guide](docs/CAMERAS.md) for launch options. The [robot model files](src/mobile_bimanual_description/urdf/) describe dimensions and mounting transforms.
+
+Restart the affected launch after changing startup settings. Rebuild with `./scripts/build.sh` if the edited ROS files need to be reinstalled into the workspace. With supervised bringup running, check the loaded arm speed limit from another tmux pane:
 
 ```bash
-source /opt/ros/jazzy/setup.zsh
-source /workspace/install/setup.zsh
-ros2 launch mobile_bimanual_bringup pedestal_openarm.launch.py \
-  use_fake_hardware:=false
+ros2 param get /command_bridge max_velocity_rad_s
 ```
-
-Use `./scripts/dev shell` on the host to open additional container terminals. Launch the separately installed Tracer driver from its own workspace only when needed.
-
-Use `./scripts/tmux-ros.sh` in the container to split terminal into a 2x2 grid.
-
-## Supervised robot and cameras in one launch
-
-Inside the NVIDIA container, after host CAN setup and with hardware ready:
-
-```bash
-ros2 launch mobile_bimanual_bringup supervised_robot_cameras.launch.py use_fake_hardware:=false
-```
-
-This includes the existing supervised robot (command gate and observability)
-and all three RGB cameras, with the ZED SDK backend by default. Foxglove starts
-only once. Stop separate camera/robot/Foxglove launches before using this one.
-Recording is still started separately with `./scripts/record_mcap.sh`.
-
-The combined launch preserves `use_fake_hardware:=true` as the default for
-OpenArm; it does **not** simulate the Tracer, pedestal, or cameras. Use
-`zed_backend:=uvc` to select UVC, `enable_oak:=false` (and the equivalent other
-camera flags) to omit a camera, or `tracer_can_interface:=...` to change CAN.
-Existing standalone launch files are unchanged.
-
-## RGB camera bringup
-
-Inside the container, the existing UVC backend remains the default:
-
-```bash
-ros2 launch mobile_bimanual_bringup cameras.launch.py zed_backend:=uvc
-```
-
-The Linux NVIDIA profile also supports the ZED SDK backend:
-
-```bash
-ros2 launch mobile_bimanual_bringup cameras.launch.py zed_backend:=sdk
-```
-
-After pulling these changes, rebuild the NVIDIA container once on the host:
-
-```bash
-DEVCONTAINER_NVIDIA=1 ./scripts/dev rebuild
-```
-
-The image installs CUDA 12.8 development/runtime libraries (no NVIDIA driver)
-and ZED SDK 5.5.1 for Ubuntu 24.04 amd64. Building this profile accepts the
-[Stereolabs SDK license](https://www.stereolabs.com/SoftwareandServicesLicenseAgreement)
-using the installer's unattended mode. GUI tools and Python bindings are skipped;
-the SDK's Python installer otherwise upgrades NumPy incompatibly with Noble's
-SciPy. The exact SDK installer is SHA-256 checked. Other container profiles
-remain UVC-only and do not install CUDA/ZED. The ROS wrapper is imported from
-`upstream.repos.lock` and built only when the SDK is present.
-
-Both backends deliver the left-eye image at `/cameras/head/image_raw`, at
-1280×720 and 30 FPS. SDK mode uses unrectified BGR8 rather than UVC's RGB8;
-consumers must respect `sensor_msgs/Image.encoding`. SDK mode also provides
-`/cameras/head/camera_info` and the rectified image at
-`/zed_sdk/zed_node/rgb/color/rect/image`. Images are retrieved on subscriber demand.
-Depth, point clouds, tracking, sensor topics, detection, and TF publishing are
-disabled. SDK image headers use `zed_sdk_left_camera_frame_optical`;
-`head_left_frame_id` is UVC-only. Supply the appropriate camera-to-robot TF
-separately if needed; a topic remap does not change the header frame.
-
-Stop the previous camera launch before switching backends; neither the host nor
-another container may be capturing the same ZED. Use `enable_zed:=false` to omit
-the ZED entirely. `zed_device` applies only to UVC; `zed_serial_number` applies
-only to SDK (default `0` selects the first camera).
-
-To test only the ZED, without starting the other cameras:
-
-```bash
-ros2 launch mobile_bimanual_bringup cameras.launch.py \
-  zed_backend:=sdk enable_realsense:=false enable_oak:=false
-```
-
-The SDK config is `src/mobile_bimanual_bringup/config/cameras/zed_sdk.yaml`.
-For separate left/right views, enable `video.publish_left_right` there; `rgb`
-is still the left eye. No calibration persistence volume is configured, so a
-new container may need internet access to download camera calibration again.
-The NVIDIA profile already supplies GPU CDI and USB/device passthrough.
-
-OAK bringup loads the camera and RGB rectifier components directly, without
-the upstream standalone camera robot-state publisher. It does not publish an
-OAK model onto `/robot_description` or add the unmounted OAK TF tree. Camera
-image/CameraInfo topics and optical frame IDs are unchanged; provide a measured
-camera mounting transform in the robot description if 3D camera overlays are needed.
 
 ## Development without hardware
 
-You can start the container and use fake OpenArm hardware without connecting CAN devices:
+To use fake OpenArm hardware without CAN devices, start and enter the container from the host:
 
 ```bash
 ./scripts/dev up
 ./scripts/dev shell
-source /opt/ros/jazzy/setup.zsh
-source /workspace/install/setup.zsh
+```
+
+Then run this inside the container:
+
+```bash
 ros2 launch mobile_bimanual_bringup openarm_fake.launch.py
 ```
 
 For terminal/Neovim development use `./scripts/dev nvim`. VS Code users can open the repository and choose **Dev Containers: Reopen in Container**. Details: [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md).
-
-## Visualization and recording
-
-The OpenArm/pedestal combined launch already starts a Foxglove bridge. Connect Foxglove to:
-
-```text
-ws://localhost:8765
-```
-
-To start the bridge independently (when another launch has not already started it):
-
-```bash
-ros2 launch mobile_bimanual_bringup observability.launch.py
-```
-
-Record an MCAP with the existing helper:
-
-```bash
-./scripts/record_mcap.sh
-```
-
-Use `./scripts/record_mcap.sh --no-video` to exclude image feeds while keeping
-camera calibration (`CameraInfo`) and all other configured topics.
 
 ## Repository layout
 
@@ -291,6 +230,8 @@ src/mobile_bimanual_description/   Pedestal and OpenArm URDF/Xacro
 src/mobile_bimanual_hardware/      Pedestal ROS/serial driver
 src/mobile_bimanual_control/       OpenArm command/control utilities
 src/mobile_bimanual_interfaces/    Project ROS interfaces
+src/mobile_bimanual_sim/           MuJoCo simulation
+src/mobile_bimanual_teleop/        Teleoperation nodes and launches
 tools/foxglove/                   Custom Foxglove tools
 docs/                             Engineering and development notes
 upstream.repos.lock               Pinned upstream dependencies

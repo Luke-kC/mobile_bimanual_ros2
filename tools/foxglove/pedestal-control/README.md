@@ -1,39 +1,20 @@
-# pedestal-control
+# Pedestal Control for Foxglove
 
-[Foxglove](https://foxglove.dev) allows developers to create [extensions](https://docs.foxglove.dev/docs/visualization/extensions/introduction), or custom code that is loaded and executed inside the Foxglove application. This can be used to add custom panels. Extensions are authored in TypeScript using the `@foxglove/extension` SDK.
+## Install the panel
 
-## Develop
+On the computer running Foxglove Desktop, run these commands from `tools/foxglove/pedestal-control/`:
 
-Extension development uses the `npm` package manager to install development dependencies and run build scripts.
-
-To install extension dependencies, run `npm` from the root of the extension package.
-
-```sh
-npm install
-```
-
-To build and install the extension into your local Foxglove desktop app, run:
-
-```sh
+```bash
+npm ci
 npm run local-install
 ```
 
-Open the Foxglove desktop (or `ctrl-R` to refresh if it is already open). Your extension is installed and available within the app.
+Open or reload Foxglove Desktop, then add the **Pedestal Control** panel.
 
-## Package
+## Use the panel
 
-Extensions are packaged into `.foxe` files. These files contain the metadata (package.json) and the build code for the extension.
+1. **Connect to the robot.** Follow [Normal startup](../../../README.md#normal-startup-after-initial-setup) and connect Foxglove to the live bridge.
+2. **Select `height_adjust`.** The supervised robot accepts pedestal movement commands only in this mode.
+3. **Set the target and click Move.** The slider spans `0–418 mm`. The current firmware accepts `10–408 mm`, inclusive, and rejects targets outside that range. Moving the slider alone does not send a command.
 
-Before packaging, make sure to set `name`, `publisher`, `version`, and `description` fields in _package.json_. When ready to distribute the extension, run:
-
-```sh
-npm run package
-```
-
-This command will package the extension into a `.foxe` file in the local directory.
-
-## Publish
-
-You can publish the extension to the public registry or privately for your organization.
-
-See documentation here: https://docs.foxglove.dev/docs/visualization/extensions/publish/#packaging-your-extension
+Check **Current position** to confirm movement. A “Move command sent” message confirms the panel sent the target, not that the firmware accepted it. Use **Stop** to stop movement and **Reset Fault** after resolving the cause.

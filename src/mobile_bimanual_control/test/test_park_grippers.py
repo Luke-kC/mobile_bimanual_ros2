@@ -131,7 +131,18 @@ def test_park_requires_gripper_closure_and_rate_limits_publications(
 ):
     node, clock = robot
     published_at = []
-    node.targets.publish.side_effect = lambda msg: published_at.append(clock[0])
+    published_positions = []
+    node.commanded.update(zip(ARM_JOINTS, (0.06, -0.06, 0.002)))
+    node.measured.update(node.commanded)
+
+    def follow_arm_target(msg):
+        published_at.append(clock[0])
+        positions = list(msg.points[0].positions)
+        published_positions.append(positions)
+        node.commanded.update(zip(msg.joint_names, positions))
+        node.measured.update(node.commanded)
+
+    node.targets.publish.side_effect = follow_arm_target
 
     def change_mode(mode):
         node.mode, node.mode_at = mode, clock[0]
@@ -161,3 +172,9 @@ def test_park_requires_gripper_closure_and_rate_limits_publications(
         assert node.grippers_closed()
     assert all(b - a >= 0.02 - 1e-9
                for a, b in zip(published_at, published_at[1:]))
+    assert published_positions[0][:3] == pytest.approx([0.055, -0.055, 0.0])
+    assert all(
+        abs(next_position - previous_position) <= 0.005 + 1e-9
+        for previous, current in zip(published_positions, published_positions[1:])
+        for previous_position, next_position in zip(previous, current)
+    )

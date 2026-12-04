@@ -25,6 +25,7 @@ from mobile_bimanual_interfaces.msg import RobotStatus
 from mobile_bimanual_interfaces.srv import SetOperatingMode
 
 COMMAND_PERIOD_S = 0.02
+ARM_PARK_TARGET_RATE_RAD_S = 0.25
 GRIPPER_MAX_STEP_M = 0.002
 GRIPPER_CLOSED_TOLERANCE_M = 0.005
 GRIPPER_JOINTS = {"left": LEFT_GRIPPER_JOINT, "right": RIGHT_GRIPPER_JOINT}
@@ -196,6 +197,7 @@ class ParkRobot(Node):
         deadline = time.monotonic() + timeout
         last_log = 0.0
         next_command_at = 0.0
+        max_arm_target_step = ARM_PARK_TARGET_RATE_RAD_S * COMMAND_PERIOD_S
         while rclpy.ok() and time.monotonic() < deadline:
             rclpy.spin_once(self, timeout_sec=0.02)
             now = time.monotonic()
@@ -206,13 +208,18 @@ class ParkRobot(Node):
             if now < next_command_at:
                 continue
             next_command_at = now + COMMAND_PERIOD_S
-            # The upstream bridge enforces a 0.25 rad target-step limit.
-            # These 0.06 rad increments are relative to its *published command*.
+            # Use the bridge's last command so targets cannot build up ahead of it.
             msg = JointTrajectory()
             msg.joint_names = list(ARM_JOINTS)
             point = JointTrajectoryPoint()
-            point.positions = [max(-0.06, min(0.06, -self.commanded[j]))
-                               + self.commanded[j] for j in ARM_JOINTS]
+            point.positions = [
+                self.commanded[joint]
+                + max(
+                    -max_arm_target_step,
+                    min(max_arm_target_step, -self.commanded[joint]),
+                )
+                for joint in ARM_JOINTS
+            ]
             msg.points = [point]
             self.targets.publish(msg)
             self.close_grippers(now)

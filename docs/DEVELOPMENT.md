@@ -81,30 +81,13 @@ defined but will only work where those dependencies exist.
 
 ## Tmux
 
-My personal machine has `tmux` installed. Tmux is a terminal multiplexer that runs, switches, and manages
-multiple terminal sessions, windows, and split panes inside a single screen or remote connection.
-
-Similar to Zsh, the devcontainer looks to see whether you already have a `.tmux.conf` file somewhere,
-then symlinks it into the container. If not, then `tmux` will just use its default config.
-
-The checking precedence is:
-
-1. Host `~/.tmux.conf` gets linked to container `~/.tmux.conf`
-2. Otherwise, host `~/.config/tmux/tmux.conf` gets linked to container `~/.config/tmux/tmux.conf`
-
-Your personal terminal emulator (like Ghostty) may already have pane-splitting functionality; however,
-splitting this way needs you to re-enter the devcontainer for each pane.
-
-With `tmux`, you simply need to enter the devcontainer once, then type `tmux` and start creating your layout.
-
-Because the container gets rebuilt/stops often, the `tmux` session may not always be there for you to re-attach.
-Therefore, `scripts/tmux-ros.sh` is provided to create a 2x2 grid through `tmux` with each pane properly sourced for ROS.
-
-Run this after entering the devcontainer:
+After `./scripts/dev shell`, run this inside the container:
 
 ```zsh
 ./scripts/tmux-ros.sh
 ```
+
+The script opens four panes with the ROS environment loaded, or reattaches to the existing session. Use a spare pane for commands while the launch runs.
 
 ## Regular development
 
@@ -127,11 +110,11 @@ Run fake hardware headlessly:
 ros2 launch mobile_bimanual_bringup openarm_fake.launch.py
 ```
 
-In another container shell:
+In another tmux pane:
 
 ```bash
-ros2 control list_controllers
-ros2 control list_hardware_components -v
+ros2 control list_controllers -c /leader/controller_manager
+ros2 control list_hardware_components -c /leader/controller_manager -v
 ros2 topic echo /joint_states --once
 ```
 
@@ -233,43 +216,41 @@ When the Dockerfile or devcontainer configuration changes:
 
 ## Linux hardware
 
-SocketCAN is a Linux network interface. On Linux, `./scripts/dev up`,
-`./scripts/dev shell`, `./scripts/dev nvim`, and `./scripts/dev rebuild` use a
-host-networked devcontainer, so ROS nodes in the container can access host
-`can0` and `can1`.
+Use [Normal startup](../README.md#normal-startup-after-initial-setup) for the full robot. The Linux devcontainer uses host networking to access `can_arm_r`, `can_arm_l`, and `can_tracer`.
 
-Configure and verify CAN on the host:
+### Check CAN or pedestal access
+
+If bringup reports a CAN error, check that all three interfaces are up and have a maximum transmission unit (MTU) of 16:
 
 ```bash
-./scripts/can_up.sh
-./scripts/can_check.sh
+ip -details link show can_arm_r
+ip -details link show can_arm_l
+ip -details link show can_tracer
 ```
 
-Start the container and verify that it sees the interfaces:
+If `/dev/pedestal` is missing in the container, check for `/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0` on the host. If you use a different adapter, check the device mapping in `scripts/dev`.
+
+### Diagnose the arms and pedestal without the Tracer
+
+For arm and pedestal diagnostics, use this launch in place of supervised bringup. It starts the arms, pedestal, visualization, and joint-state publishers without the Tracer or the command gate.
 
 ```bash
-./scripts/dev up
-./scripts/dev shell
-ip -details link show can0
-ip -details link show can1
+ros2 launch mobile_bimanual_bringup pedestal_openarm.launch.py use_fake_hardware:=false
 ```
 
-Build and launch from inside the hardware container:
+Check the controller and feedback topics from another tmux pane:
 
 ```bash
-./scripts/build.sh
-ros2 launch openarm_bringup openarm.bimanual.launch.py \
-  arm_type:=v1.0 \
-  use_fake_hardware:=false \
-  right_can_interface:=can0 \
-  left_can_interface:=can1 \
-  robot_controller:=forward_position_controller
+ros2 control list_controllers -c /leader/controller_manager
+ros2 topic echo /pedestal/joint_states --once
+ros2 topic echo /pedestal/position_valid --once
+ros2 topic echo /joint_states --once
 ```
 
-Open more terminals with `./scripts/dev shell`, or use:
+To request a pedestal stop:
 
 ```bash
-./scripts/dev nvim
+ros2 service call /pedestal/stop std_srvs/srv/Trigger '{}'
 ```
 
 ## macOS

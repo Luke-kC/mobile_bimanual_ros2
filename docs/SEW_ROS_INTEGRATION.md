@@ -1,196 +1,61 @@
 # SEW / Meta Quest 3 teleoperation — ROS 2 Jazzy
 
-This integration uses the installed Euler-Rodrigues-Lab `openarm_teleop`
-solver, **not** its direct SocketCAN driver. Keep `~/openarm_teleop` separate
-from the ROS 2 workspace. The Python environments are isolated (the SEW uv
-environment may use Python 3.14; Jazzy uses Python 3.12).
+SEW uses the licensed `openarm_teleop` solver in a separate container Python
+environment. ROS 2 `ros2_control` retains control of the motors. Keep the
+upstream SEW `--hardware` mode and other direct motor clients stopped.
 
-## One-time setup
+## Set up and start SEW
 
-- Have a tested `~/openarm_teleop` checkout and licensed `geo_kin`
-  provisioning, with XR extras installed (`uv sync --extra devices --inexact`).
-  Stop any previous standalone SEW demo to free XR port 8080.
-- From ROS workspace root: `colcon build --symlink-install --packages-up-to mobile_bimanual_teleop mobile_bimanual_bringup`.
-- Source `/opt/ros/jazzy/setup.zsh` and `install/setup.zsh` from zsh in both terminals.
-- Quest 3 XR Robot Teleop client points at the laptop Wi-Fi IP, port `8080`.
-- **Do not run the upstream SEW `--hardware` mode or a second motor commander** alongside ROS `ros2_control`.
+Use the [SEW container setup guide](SEW_CONTAINER_SETUP.md) to install and
+verify the solver. Follow [Normal startup](../README.md#normal-startup-after-initial-setup)
+for the launch commands and the hand-position countdown.
 
-## Launch — two terminals
+Point the Quest 3 XR Robot Teleop client at the robot host’s Wi-Fi IP address
+and port `8080`. Stop any standalone SEW demo using that port first. If you
+change `xr_port` on the SEW launch, use the same port on the Quest. The
+`sew_dir` launch argument selects a different solver checkout if needed.
 
-Terminal 1 (existing robot, physical hardware):
+## What happens at startup
 
-```sh
-ros2 launch mobile_bimanual_bringup supervised_robot.launch.py use_fake_hardware:=false
-```
+1. **Load the ready pose.** The worker reads `session.default_q` from the solver.
+2. **Wait for robot feedback.** The bridge checks measured joint state, supervisor status, and command-bridge feedback.
+3. **Enter manipulation mode.** The bridge requests `manipulation` through `/mobile_bimanual/set_operating_mode`.
+4. **Move to the ready pose.** SEW limits each homing target step to `0.06 rad` by default. Both arms must stay within `0.20 rad` of their target at every joint for at least `0.5 s`.
+5. **Wait for Quest tracking.** The worker starts the receiver after the arms reach the ready pose. Valid tracking starts the default 3-second countdown. If tracking drops during the countdown, the next valid frame restarts it.
 
-Terminal 2 (the new integration):
+The supervised command bridge applies its velocity, target-step, and
+tracking-error limits throughout the move to the ready pose and live teleoperation.
 
-```sh
-ros2 launch mobile_bimanual_teleop sew_teleop.launch.py
-```
+## Command flow and recording
 
-Override the SEW checkout path if necessary:
+The solver sends Quest-derived targets to the SEW bridge. Arm targets go through the supervised command bridge, then the command gate. Gripper targets go directly to the gate, which forwards commands only in `manipulation`.
 
-```sh
-ros2 launch mobile_bimanual_teleop sew_teleop.launch.py sew_dir:="$HOME/openarm_teleop" xr_port:=8080
-```
+The [recording manifest](../config/recording/topics.yaml) lists raw solver intent (`/mobile_bimanual/sew/joint_intent`), bounded joint targets, and authorized hardware commands as separate optional topics.
 
-The second launch does the following, without an additional operator command:
+## Gripper behavior
 
-1. Load licensed solver and its actual `session.default_q` ready pose (no CAN access).
-2. Wait for measured joint state, running supervisor, and command bridge.
-3. Request the existing `/mobile_bimanual/set_operating_mode` service to enter `manipulation`.
-4. Move both arms gradually toward the ready pose **using the current command bridge**; wait for 0.06 rad measured agreement (0.5 s stable).
-5. Start XR receiver on port 8080, wait for valid Quest frames, then issue regular solver targets.
-
-No extra timed SEW-to-hardware transition is added. The command bridge's
-existing velocity/target-step/tracking-error constraints still apply.
-
-## Source, target, and hardware authority
-
-```
-Quest 3 (Wi-Fi) -> XRT -> licensed SEW solver (separate uv Python)
-    | 127.0.0.1 UDP, 18778 -> 18777 (loopback only)
-    v
-mobile_bimanual_teleop/sew_bridge (ROS 2)
-    -> /mobile_bimanual/sew/joint_intent     [raw solver, recording]
-    -> /mobile_bimanual/leader/joint_targets [bounded input to bridge]
-    -> command_bridge (rate / position / tracking limits)
-    -> /leader/*_forward_position_controller/commands
-    -> command_gate (only in manipulation mode)
-    -> /hardware/leader/*_forward_position_controller/commands
-    -> OpenArm ros2_control
-```
-
-Grippers are prismatic `finger_joint1`, meters in [0, 0.044]. We preserve
-SEW's existing `max(0, min(.044, gripper_val - .01))` mapping, then limit per
-sample. The command gate validates gripper commands and remaps their trajectory
-topics into the guarded `/hardware/...` path. Verify finger directions at low
-speed for each physical gripper before a demonstration.
-
-The `config/recording/topics.yaml` manifest includes optional raw SEW intent,
-bounded ROS joint requests, and authorized gripper commands.
-
-### Simple gripper position setpoints
-
-SEW gripper commands advance from the previous command, initialized from fresh
-measured finger position. They do not restart a 2 mm move from measured position
-on every update. Each SEW gripper message is a single **zero-time position
-setpoint** (`time_from_start = 0`, zero header stamp), applied on the next
-trajectory-controller update. Only the wrapper ramps the requested position;
-there is no additional 100 ms controller ramp. This does not make physical
-movement instantaneous or establish that a motor has sufficient drive to move.
-
-The same controller/topic interfaces remain in use. Their existing `splines`
-and desired-state interpolation settings still support other timed clients, but
-do not interpolate a single zero-time SEW point. The gate accepts immediate
-points and existing short timed trajectories (0 through 250 ms), subject to the
-same operating-mode and position validation. Its mode-exit gripper holds also
-use zero-time measured-position setpoints to cancel an old request promptly.
-
-Restart both the gate and SEW to load the zero-time change: with the robot
-parked/supported and the workspace clear, restart the hardware launch, then SEW.
-An old gate rejects zero-time messages, so restarting SEW alone is insufficient.
-With fresh feedback and valid tracking, a stationary finger is not itself a
-fault: the jaws may be gripping an object. The wrapper continues publishing the
-held position command so the motor's MIT position/velocity feedback supplies
-holding torque. The following gripper-only machinery has been removed:
-stall timers, progress thresholds, measured tracking-error aborts, and the 4 mm
-measured-relative command cap. Arm tracking/error protection is unchanged.
-
-The ROS bridge parameters/defaults are:
-
-| Parameter | Default | Purpose |
-| --- | --- | --- |
-| `gripper_max_step_m` | 0.002 | At most 2 mm per 20 ms; shorter intervals scale down, late callbacks do not catch up |
-| `gripper_goal_tolerance_m` | 0.003 | Hold the last command once within 3 mm of the requested position; ignore smaller target changes |
-
-The deadband compares requested position to the previous **command**, not to
-measured contact position. It therefore does not rebase the hold onto an object
-and remove gripping torque. Larger target changes resume the same rate-limited
-ramp. Valid measured position is used to initialize the command on startup or
-after a mode/fault reset, not to limit how far it can advance toward a target.
-
-Missing/stale or out-of-range feedback and malformed targets still abort SEW and
-request `no_motion`. No gripper or arm target batch is published on that fault
-tick. Mode exit and faults discard remembered commands. Removing the old
-gripper-only parameters does not disable the worker/target-stream watchdogs.
-
-**Force warning:** there is no software contact-force control or stall stop.
-Without the old 4 mm cap, a blocked finger can have a much larger sustained
-position error and therefore higher MIT-mode torque. No integral windup does
-not imply safe contact force or continuous motor temperature. Motor gains and
-hardware torque/current limits are unchanged and must be qualified for the
-gripper; do not use hands as test objects. These defaults are not a force-safety
-guarantee. A frozen-feedback mock test verifies command behavior, not safe force.
+- **Target range:** `0–44 mm` of finger travel; `0 mm` is closed.
+- **Command ramp:** SEW starts from measured position, then advances from the last command by at most `2 mm` per `20 ms`. It holds the last command within `3 mm` of the requested target. The controller applies each setpoint on its next update.
+- **Grip force:** A blocked gripper can keep applying torque. SEW has no contact-force control or stall stop. Keep fingers clear when testing.
 
 ## Safety and faults
 
-- The licensed retarget solver is initialized with `collision_avoidance=True`.
-  This is not whole-robot or environment collision protection.
-- Joint targets validated against the repository's OpenArm v1.0 limits;
-  no retargeted target is silently clipped to make it pass.
-- The existing ROS bridge is configured with a **0.35 s target watchdog**
-  in supervised bringup;
-  if target publications stop, outstanding motion is cancelled and measured
-  positions become hold targets. The watchdog is intentionally enabled in
-  `supervised_robot.launch.py` only. Plain `control.launch.py` defaults to a
-  disabled watchdog so existing one-shot control workflows remain unchanged.
-- If XR frames disappear for 0.25 s after teleop starts, SEW stops; the
-  robot holds and **must be restarted** to resume teleoperation.
-- If the operating mode changes away from manipulation, the adapter stops.
-- Adapter faults request `no_motion` (the gate sends measured-position holds
-  on mode exit), when ROS services/feedback are available.
-- An ordinary process crash or power loss cannot guarantee an active stop;
-  **keep the physical E-stop and a clear workspace**.
-- The ROS2 command bridge is still a best-effort userspace controller, not a
-  safety-rated device. Its watchdog helps with software failures but cannot
-  replace an independent hardware stop.
-- Startup can move the real arms. Ensure the arm workspace is clear, and
-  initially test with a second observer and E-stop available.
+- **Workspace:** The arms can move at startup. Keep the workspace clear and the physical E-stop within reach. Solver collision avoidance does not cover the whole robot or its surroundings.
+- **Target timeout:** After `0.35 s` without fresh arm targets, the supervised command bridge uses measured positions as hold targets.
+- **Tracking or feedback loss:** After teleop starts, `0.25 s` without valid Quest frames stops SEW. Missing or invalid robot feedback also stops SEW. On a fault, the bridge requests `no_motion` when the service is available. Restart SEW to resume.
 
 ## Parking
 
-With hardware bringup still running and fingers/objects clear:
+Leave the supervised robot running. Remove held objects and keep fingers clear, then run:
 
 ```sh
 ros2 run mobile_bimanual_control park_robot
 ```
 
-Parking takes exclusive ownership of the public arm and gripper command topics,
-moves the arms to joint zero, and closes both grippers toward a zero-metre
-setpoint. Grippers use immediate, command-relative position steps of at most
-2 mm per 20 ms; arm/gripper publications run at no more than 50 Hz. It reports
-success only after the arms settle and both measured finger positions are within
-5 mm of closed, with both gripper commands at zero, for the settling interval.
+Parking moves the arms to joint zero and closes both grippers. It reports success once the arms settle and both grippers are within `5 mm` of closed. On exit, it requests `no_motion`; the motors may still hold torque.
 
-Remove held objects before parking. If an object prevents closure or feedback
-is missing/invalid, parking does not claim success (it times out or fails).
-The command restores `no_motion` on exit, including failure. Keep the main
-launch running; parking is not a torque-off or mechanically-supported guarantee.
+## Verify on the robot
 
-## Validation on your robot (required)
-
-These checks have **not** been run on physical hardware by the patch author.
-
-1. `ros2 control list_controllers -c /leader/controller_manager` shows both
-   forward-position arm controllers and both gripper controllers `active`.
-2. Launch the two terminals; verify mode changes to manipulation and both
-   arms reach the solver-provided ready pose without rejected targets or a
-   tracking-error fault. Check `ros2 topic echo /mobile_bimanual/operating_mode`.
-3. With a clear workspace, move one Quest hand slightly and confirm the
-   corresponding **physical** arm, correct joint mapping and direction.
-4. Repeat for the second arm, and verify each gripper carefully.
-5. Stop Quest streaming and verify hold / fail-closed behavior. Restart the
-   second terminal; targets must not resume without restarting the worker.
-6. Change mode away from manipulation; verify the robot holds and SEW exits.
-7. `ros2 topic echo /mobile_bimanual/sew/joint_intent` and an MCAP test confirm
-   raw intent is recorded independently from applied arm position commands.
-
-**Known limitation:** `rclpy`, the actual OpenArm controller, and the licensed
-solver are not available in the build environment used to generate this patch.
-Only code syntax and pure-Python tests have been executed there. ROS launch,
-controller topic remaps, and physical motion **must be verified on your laptop**.
-
-For standalone devcontainer provisioning (including Jetson ARM64 wheels), see
-[`SEW_CONTAINER_SETUP.md`](SEW_CONTAINER_SETUP.md).
+1. **Check controllers.** Run `ros2 control list_controllers -c /leader/controller_manager` and confirm both arm and both gripper controllers are `active`.
+2. **Check startup and controls.** Confirm the mode changes to `manipulation` and both arms reach the ready pose. Test each arm and gripper separately with small movements.
+3. **Check stopping.** Confirm that losing Quest tracking or leaving `manipulation` stops SEW and the arms hold. Restart SEW to resume.
