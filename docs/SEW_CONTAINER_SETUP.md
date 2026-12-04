@@ -16,11 +16,27 @@ Copy the licensed bundle for your computer into `.sew_private/`:
 - **x86-64 Linux:** `geo_kin-robot-danger-lab-2027-09-17.zip`
 - **ARM64 Jetson:** `geo_kin-robot-danger-lab-openarm-jetson-arm64-2027-09-17.zip`
 
+For example, on x86-64 Linux the directory should look like this:
+
+```text
+mobile_bimanual_ros2/  (repository root)
+└── .sew_private/
+    └── geo_kin-robot-danger-lab-2027-09-17.zip
+```
+
+On ARM64 Jetson, put the Jetson ZIP listed above in the same directory instead.
+
 Keep the bundle and generated license out of Git. The supplied licenses expire September 17, 2027.
 
 ## Install and verify
 
-The first `./scripts/dev up` installs SEW and provisions the solver if it finds the matching bundle. If the container already exists or you add the bundle later, run `bash scripts/setup_sew.sh` from `/workspace` inside the container.
+After placing the ZIP, run this from the repository root on the host:
+
+```bash
+./scripts/dev up
+```
+
+The first start installs SEW and provisions the solver from the ZIP. If the container already exists or you add the bundle later, run `bash scripts/setup_sew.sh` from `/workspace` inside the container.
 
 In the container, check that the solver can open an OpenArm session:
 
