@@ -154,6 +154,12 @@ topics:
   /realsense/color/camera_info:
     type: sensor_msgs/msg/CameraInfo
     required: false
+  /realsense/gyro/sample:
+    type: sensor_msgs/msg/Imu
+    required: false
+  /realsense/accel/sample:
+    type: sensor_msgs/msg/Imu
+    required: false
   /oak/rgb/image_raw/compressed:
     type: sensor_msgs/msg/CompressedImage
     required: false

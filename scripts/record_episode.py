@@ -20,6 +20,11 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_MANIFEST = ROOT / "config/recording/topics.yaml"
+VIDEO_TYPES = {"sensor_msgs/msg/Image", "sensor_msgs/msg/CompressedImage"}
+TRACER_TOPICS = {
+    "/odom", "/odom/raw", "/odom/filter_status", "/tracer_status",
+    "/tracer/raw_tf", "/cmd_vel", "/hardware/cmd_vel",
+}
 
 
 def load_contract(path: Path) -> dict:
@@ -98,16 +103,37 @@ def main() -> int:
     parser.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST)
     parser.add_argument("--output", type=Path, default=ROOT / "data/recordings")
     parser.add_argument("--calibration-id", default="unassigned")
+    parser.add_argument(
+        "--no-video", action="store_true",
+        help="Exclude raw and compressed images; keep CameraInfo and other configured topics",
+    )
+    parser.add_argument(
+        "--no-tracer", action="store_true",
+        help="Exclude Tracer odometry, status, raw TF, and base command topics",
+    )
     args = parser.parse_args()
     if not shutil.which("ros2"):
         parser.error("ROS 2 CLI is not on PATH; source ROS 2 Jazzy first")
     contract = load_contract(args.manifest)
+    exclusion_flags = {}
+    for name, spec in contract["topics"].items():
+        if args.no_video and spec["type"] in VIDEO_TYPES:
+            exclusion_flags[name] = "--no-video"
+        elif args.no_tracer and name in TRACER_TOPICS:
+            exclusion_flags[name] = "--no-tracer"
+    excluded = list(exclusion_flags)
+    contract["topics"] = {
+        name: spec for name, spec in contract["topics"].items()
+        if name not in excluded
+    }
     task = input("Task description: ").strip()
     if not task:
         print("Task must be nonempty", file=sys.stderr)
         return 2
     chosen, errors, absent = select_topics(contract["topics"], graph())
     print("\nTopic preflight:")
+    for name in excluded:
+        print(f"  [EXCLUDED {exclusion_flags[name]}]", name)
     for name in chosen:
         print("  [READY]", name)
     for item in absent:
@@ -148,10 +174,15 @@ def main() -> int:
         "manifest": "topics.yaml",
         "bag": "recording",
         "topics_requested": chosen,
+        "video_enabled": not args.no_video,
+        "topics_excluded": excluded,
         "optional_missing_at_start": absent,
         "recording_status": "not_started",
     }
-    shutil.copyfile(args.manifest, directory / "topics.yaml")
+    if args.no_video or args.no_tracer:
+        write_yaml_atomic(directory / "topics.yaml", contract)
+    else:
+        shutil.copyfile(args.manifest, directory / "topics.yaml")
     write_yaml_atomic(directory / "metadata.yaml", metadata)
     print(f"\nEpisode: {episode_id}\nOutput: {directory}")
     input("Press ENTER to start recording...")

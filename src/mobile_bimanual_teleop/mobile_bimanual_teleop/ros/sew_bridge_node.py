@@ -25,6 +25,11 @@ from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 
 from mobile_bimanual_interfaces.msg import RobotStatus
 from mobile_bimanual_interfaces.srv import SetOperatingMode
+from mobile_bimanual_teleop.core.gripper_ramp import (
+    GripperFault,
+    GripperRamp,
+    GripperRampConfig,
+)
 from mobile_bimanual_teleop.core.sew_link import (
     HOST,
     ROS_PORT,
@@ -52,6 +57,7 @@ class SewBridgeNode(Node):
         self.declare_parameter("max_feedback_age_s", 0.25)
         self.declare_parameter("target_timeout_s", 0.40)
         self.declare_parameter("gripper_max_step_m", 0.002)
+        self.declare_parameter("gripper_goal_tolerance_m", 0.003)
         self._ready_timeout = float(self.get_parameter("ready_timeout_s").value)
         self._tolerance = float(self.get_parameter("ready_tolerance_rad").value)
         self._homing_step = float(
@@ -87,6 +93,17 @@ class SewBridgeNode(Node):
         if self._homing_step > 0.10 or self._teleop_step > 0.10:
             raise ValueError("SEW step limits may not exceed 0.10 rad")
 
+        gripper_config = GripperRampConfig(
+            max_step_m=self._gripper_step,
+            goal_tolerance_m=float(
+                self.get_parameter("gripper_goal_tolerance_m").value
+            ),
+        )
+        self._gripper_ramps = {
+            side: GripperRamp(gripper_config) for side in JOINT_NAMES
+        }
+        self._gripper_feedback_stamps: dict[str, float] = {}
+
         self._socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self._socket.bind((HOST, ROS_PORT))
         self._socket.setblocking(False)
@@ -112,7 +129,6 @@ class SewBridgeNode(Node):
         self._last_sequence = -1
         self._latest_target = None
         self._latest_gripper = {}
-        self._last_gripper_target = {"right": None, "left": None}
 
         self._joint_sub = self.create_subscription(
             JointState,
@@ -182,6 +198,12 @@ class SewBridgeNode(Node):
             if math.isfinite(value)
         }
         self._measured_stamp = time.monotonic()
+        for side in JOINT_NAMES:
+            joint = f"openarm_{side}_finger_joint1"
+            if joint in self._measured:
+                self._gripper_feedback_stamps[side] = self._measured_stamp
+            else:
+                self._gripper_feedback_stamps.pop(side, None)
 
     def _command_cb(self, side: str, msg: Float64MultiArray) -> None:
         if len(msg.data) != 7 or not all(math.isfinite(x) for x in msg.data):
@@ -190,6 +212,9 @@ class SewBridgeNode(Node):
         self._command_stamps[side] = time.monotonic()
 
     def _mode_cb(self, msg: String) -> None:
+        if msg.data != "manipulation":
+            for ramp in self._gripper_ramps.values():
+                ramp.reset()
         self._mode = msg.data
         self._mode_stamp = time.monotonic()
 
@@ -325,6 +350,9 @@ class SewBridgeNode(Node):
             return
         self._phase, self._reason = "fault", reason
         self._latest_target = None
+        self._latest_gripper = {}
+        for ramp in self._gripper_ramps.values():
+            ramp.reset()
         self.get_logger().error(f"SEW aborted: {reason}")
         # Request a measured-position hold through the gate, if it still owns
         # manipulation. The command bridge also has an independent watchdog.
@@ -352,21 +380,38 @@ class SewBridgeNode(Node):
         msg.points.append(point)
         self._target_pub.publish(msg)
 
-    def _publish_grippers(self) -> None:
+    def _publish_grippers(self) -> bool:
+        now = time.monotonic()
+        pending = []
         for side, target in self._latest_gripper.items():
+            ramp = self._gripper_ramps[side]
             if target is None:
+                ramp.reset()
                 continue
             measured = self._measured.get(f"openarm_{side}_finger_joint1")
-            if measured is None or not math.isfinite(measured):
-                continue  # Never command an unknown gripper position.
-            goal = approach(measured, target, self._gripper_step)
+            stamp = self._gripper_feedback_stamps.get(side)
+            if (measured is None or stamp is None
+                    or not 0 <= now - stamp < self._feedback_timeout):
+                self._fail(f"{side} gripper feedback missing or stale")
+                return False
+            try:
+                goal = ramp.step(target, measured, now)
+            except GripperFault as exc:
+                self._fail(f"{side} gripper: {exc}")
+                return False
             msg = JointTrajectory()
             msg.joint_names = [f"openarm_{side}_finger_joint1"]
             point = JointTrajectoryPoint()
             point.positions = [goal]
-            point.time_from_start.nanosec = 100_000_000
+            # The wrapper already rate-limits this setpoint. Apply it on the
+            # next controller update instead of starting another timed ramp.
+            point.time_from_start.nanosec = 0
             msg.points = [point]
+            pending.append((side, msg))
+        # Validate both hands first: no partial command batch on a fault tick.
+        for side, msg in pending:
             self._gripper_pubs[side].publish(msg)
+        return True
 
     def _tick(self) -> None:
         now = time.monotonic()
@@ -447,10 +492,10 @@ class SewBridgeNode(Node):
                 ):
                     self._fail("SEW target stream stale; restart required")
                 elif self._latest_target is not None:
-                    self._publish_arm_target(
-                        self._latest_target, self._teleop_step
-                    )
-                    self._publish_grippers()
+                    if self._publish_grippers():
+                        self._publish_arm_target(
+                            self._latest_target, self._teleop_step
+                        )
                 elif now - self._last_hello > 0.6:
                     self._fail("SEW worker lost while waiting for XR targets")
                 else:

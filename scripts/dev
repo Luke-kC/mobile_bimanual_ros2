@@ -158,6 +158,38 @@ zdotdir_source() {
     (cd "$(dirname "$target")" && pwd -P)
 }
 
+remove_stale_containers() {
+    local config="$1"
+    local container_ids
+    local container_id
+    local running
+    local existing_config
+    local inspection
+    local -a stale_ids=()
+
+    container_ids="$(docker ps -aq --filter "label=devcontainer.local_folder=$ROOT")"
+    for container_id in $container_ids; do
+        inspection="$(docker inspect --format \
+            '{{.State.Running}} {{index .Config.Labels "devcontainer.config_file"}}' \
+            "$container_id")"
+        read -r running existing_config <<<"$inspection"
+        if [[ "$existing_config" == "$config" ]]; then
+            continue
+        fi
+
+        if [[ "$running" == "true" ]]; then
+            printf 'Container %s is running with a different configuration. Run ./scripts/dev stop before switching configurations.\n' "$container_id" >&2
+            return 1
+        fi
+        stale_ids+=("$container_id")
+    done
+
+    if [[ ${#stale_ids[@]} -gt 0 ]]; then
+        printf 'Removing stopped devcontainers with a different configuration: %s\n' "${stale_ids[*]}" >&2
+        docker rm "${stale_ids[@]}" >&2
+    fi
+}
+
 up_container() {
     local config
     local host_plugins
@@ -197,6 +229,8 @@ up_container() {
             )
         fi
     fi
+
+    remove_stale_containers "$config"
 
     devcontainer up \
         --workspace-folder "$ROOT" \

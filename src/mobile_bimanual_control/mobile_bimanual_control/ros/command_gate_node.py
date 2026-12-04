@@ -170,8 +170,10 @@ class CommandGateNode(Node):
         position = msg.points[0].positions[0]
         t = msg.points[0].time_from_start
         duration_s = t.sec + t.nanosec * 1e-9
+        # Zero-time points are immediate, wrapper-rate-limited setpoints.
+        # Continue accepting short timed trajectories for existing clients.
         if (not math.isfinite(position) or not 0.0 <= position <= 0.044
-                or not 0.0 < duration_s <= 0.25):
+                or not 0.0 <= duration_s <= 0.25):
             return
         self._gripper_pubs[side].publish(msg)
 
@@ -218,7 +220,8 @@ class CommandGateNode(Node):
             msg.joint_names = [joint]
             point = JointTrajectoryPoint()
             point.positions = [position]
-            point.time_from_start.nanosec = 100_000_000
+            # Cancel the old gripper request immediately on mode exit.
+            point.time_from_start.nanosec = 0
             msg.points = [point]
             self._gripper_pubs[side].publish(msg)
         return True, "OpenArm arm/gripper holds published (not motion-confirmed)"

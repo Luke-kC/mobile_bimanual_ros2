@@ -6,7 +6,7 @@ from pathlib import Path
 SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS))
 
-from record_episode import load_contract, select_topics  # noqa: E402
+from record_episode import VIDEO_TYPES, load_contract, select_topics  # noqa: E402
 
 
 def test_camera_topics_are_recorded_unchanged():
@@ -36,3 +36,19 @@ def test_missing_optional_camera_topics_do_not_block_recording():
     chosen, errors, missing = select_topics(specs, {})
     assert not chosen and not errors
     assert len(missing) == 6
+
+
+def test_native_realsense_imu_topics_are_optional_and_not_video():
+    contract = load_contract(SCRIPTS.parent / "config/recording/topics.yaml")
+    names = ("/realsense/gyro/sample", "/realsense/accel/sample")
+    specs = {name: contract["topics"][name] for name in names}
+    for spec in specs.values():
+        assert spec["type"] == "sensor_msgs/msg/Imu"
+        assert spec["type"] not in VIDEO_TYPES
+        assert spec["required"] is False
+    for available_names in ((), names[:1], names):
+        available = {name: "sensor_msgs/msg/Imu" for name in available_names}
+        chosen, errors, missing = select_topics(specs, available)
+        assert chosen == list(available_names)
+        assert not errors
+        assert len(missing) == len(names) - len(available_names)

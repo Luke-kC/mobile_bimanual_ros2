@@ -121,7 +121,11 @@
     state_interfaces:
       - position
 
-    interpolation_method: "none"
+    # Retain interpolation for timed clients; SEW now sends zero-time setpoints
+    # and rate-limits them in its wrapper, without an extra controller ramp.
+    interpolation_method: "splines"
+    # Continue the reference across replacements, even before feedback moves.
+    interpolate_from_desired_state: true
     constraints:
       stopped_velocity_tolerance: 0.0
       goal_time: 0.0
@@ -202,7 +206,9 @@
     state_interfaces:
       - position
 
-    interpolation_method: "none"
+    # Match the left gripper's streamed position-trajectory behavior.
+    interpolation_method: "splines"
+    interpolate_from_desired_state: true
     constraints:
       stopped_velocity_tolerance: 0.0
       goal_time: 0.0

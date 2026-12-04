@@ -277,6 +277,9 @@ Record an MCAP with the existing helper:
 ./scripts/record_mcap.sh
 ```
 
+Use `./scripts/record_mcap.sh --no-video` to exclude image feeds while keeping
+camera calibration (`CameraInfo`) and all other configured topics.
+
 ## Repository layout
 
 ```text
